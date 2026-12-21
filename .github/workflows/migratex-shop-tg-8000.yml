@@ -1,0 +1,61 @@
+name: migratex-shop-tg-8000
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'app/**'
+      - 'requirements.txt'
+      - 'migratex/shop-tg-8000/docker/**'
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: shop-tg-8000
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.MIGRATEX_ECR_PUSH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag and push image
+        id: build
+        env:
+          REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+        run: |
+          IMAGE_TAG="${GITHUB_SHA::8}"
+          FULL_IMAGE="${REGISTRY}/${ECR_REPOSITORY}:${IMAGE_TAG}"
+          LATEST_IMAGE="${REGISTRY}/${ECR_REPOSITORY}:latest"
+          docker build \
+            -f migratex/shop-tg-8000/docker/Dockerfile \
+            -t "${FULL_IMAGE}" \
+            -t "${LATEST_IMAGE}" \
+            .
+          docker push "${FULL_IMAGE}"
+          docker push "${LATEST_IMAGE}"
+          echo "image=${FULL_IMAGE}" >> "$GITHUB_OUTPUT"
+
+      - name: Scan image for CVEs
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          image-ref: ${{ steps.build.outputs.image }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: HIGH,CRITICAL
