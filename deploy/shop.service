@@ -1,0 +1,13 @@
+[Unit]
+Description=shop-demo API
+After=network.target
+
+[Service]
+User=ec2-user
+WorkingDirectory=/opt/shop-demo
+Environment=SHOP_PORT=8000
+ExecStart=/opt/shop-demo/scripts/start.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
