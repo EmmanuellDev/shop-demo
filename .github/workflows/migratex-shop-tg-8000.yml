@@ -1,0 +1,103 @@
+name: migratex-shop-tg-8000
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'app/**'
+      - 'requirements.txt'
+      - 'scripts/**'
+      - 'migratex/shop-tg-8000/docker/**'
+      - '.github/workflows/migratex-shop-tg-8000.yml'
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: 'Image tag to build and push'
+        required: false
+        default: 'latest'
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-south-1
+  ECR_REPOSITORY: migratex/shop-tg-8000
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    outputs:
+      image_tag: ${{ steps.meta.outputs.tag }}
+      image_uri: ${{ steps.meta.outputs.uri }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: meta
+        run: |
+          TAG="${{ github.event.inputs.image_tag }}"
+          if [ -z "$TAG" ] || [ "$TAG" = "latest" ]; then
+            TAG="${GITHUB_SHA::8}"
+          fi
+          ACCOUNT_ID=$(echo "${{ vars.MIGRATEX_ECR_ROLE_ARN }}" | cut -d: -f5)
+          URI="${ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com/${ECR_REPOSITORY}:${TAG}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "uri=${URI}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.MIGRATEX_ECR_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Log in to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build app image
+        run: |
+          docker build \
+            -f migratex/shop-tg-8000/docker/Dockerfile \
+            -t "${{ steps.meta.outputs.uri }}" \
+            -t "$(echo '${{ steps.meta.outputs.uri }}' | sed 's/:[^:]*$/:latest/')" \
+            .
+
+      - name: Scan app image for CVEs
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.meta.outputs.uri }}
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Push app image
+        run: |
+          docker push "${{ steps.meta.outputs.uri }}"
+          docker push "$(echo '${{ steps.meta.outputs.uri }}' | sed 's/:[^:]*$/:latest/')"
+
+      - name: Build nginx sidecar image
+        run: |
+          docker build \
+            -f migratex/shop-tg-8000/docker/sidecars/nginx/Dockerfile \
+            -t "${{ steps.meta.outputs.uri }}-nginx" \
+            -t "$(echo '${{ steps.meta.outputs.uri }}' | sed 's/:[^:]*$/:latest/')-nginx" \
+            .
+
+      - name: Scan nginx sidecar image for CVEs
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ steps.meta.outputs.uri }}-nginx
+          format: table
+          exit-code: '1'
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Push nginx sidecar image
+        run: |
+          docker push "${{ steps.meta.outputs.uri }}-nginx"
+          docker push "$(echo '${{ steps.meta.outputs.uri }}' | sed 's/:[^:]*$/:latest/')-nginx"
