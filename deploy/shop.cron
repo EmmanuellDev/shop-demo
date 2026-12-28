@@ -1,0 +1,4 @@
+# Test jobs for MigrateX: one always passes, one always fails.
+SHELL=/bin/bash
+*/5 * * * * ec2-user /opt/shop-demo/scripts/stock_report.sh
+*/15 * * * * ec2-user /opt/shop-demo/scripts/price_check.sh
